@@ -504,5 +504,5 @@ Do all five in the same session as the code change.
 - Don't use `CopyAsync` in `TryMoveFolder` for same-provider moves — use the native move API.
 - Don't decide "same provider" by item type alone — compare the client/account instance the item was created with (`ReferenceEquals(item.Client, client)`); otherwise a native copy/move runs on the wrong server or account.
 - Don't swallow errors in `Contains*Async` — only "not found" means `false`; a network error answered as `false` makes the caller reuse an existing name and the upload overwrites it.
-- Don't duplicate `OnSameDrive` — one function `OnSameDrive(string path1, string path2)` per provider that needs it.
+- Don't tell volumes apart by the path's root: on Unix it is `/` for every volume, and `File.Move` across volumes copies the whole file before it returns. Local moves go through `LocalRename` (`rename(2)`, `EXDEV` → the provider's own copy with progress and cancel; Windows compares roots), off the caller's thread.
 - Don't add `async Task` without an `await` — use `Task.FromResult` for synchronous returns.

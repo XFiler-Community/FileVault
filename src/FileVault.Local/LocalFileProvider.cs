@@ -195,9 +195,13 @@ public sealed class LocalFileProvider(string rootPath, ILocalRecycleBin? recycle
     {
         try
         {
-            if (sourceItem is SystemFileItem && OnSameDrive(sourceItem.FullName, destinationPath))
+            // One volume: a rename, instant whatever the size. Another volume (a USB stick on a Mac too): the copy
+            // below, with progress and a cancel. The rename runs off the caller's thread — on a network volume
+            // it can take a while, and the caller is usually the UI.
+            var path = sourceItem.FullName;
+            if (sourceItem is SystemFileItem
+                && await Task.Run(() => LocalRename.TryMoveFile(path, destinationPath), ct).ConfigureAwait(false))
             {
-                File.Move(sourceItem.FullName, destinationPath, overwrite: true);
                 progress.Report(1.0);
             }
             else
@@ -236,22 +240,26 @@ public sealed class LocalFileProvider(string rootPath, ILocalRecycleBin? recycle
         }
     }
 
-    public Task<FolderOperationResult> TryMoveFolderAsync(IFolderItem sourceItem, string destinationPath,
+    public async Task<FolderOperationResult> TryMoveFolderAsync(IFolderItem sourceItem, string destinationPath,
         IProgress<double> progress, CancellationToken ct = default)
     {
         try
         {
-            if (sourceItem is not SystemFolderItem || !OnSameDrive(sourceItem.FullName, destinationPath))
-                return Task.FromResult(FolderOperationResult.NotHandled);
+            if (sourceItem is not SystemFolderItem)
+                return FolderOperationResult.NotHandled;
 
-            Directory.Move(sourceItem.FullName, destinationPath);
+            // another volume: the orchestrator copies the tree file by file, then deletes the source
+            var path = sourceItem.FullName;
+            if (!await Task.Run(() => LocalRename.TryMoveDirectory(path, destinationPath), ct).ConfigureAwait(false))
+                return FolderOperationResult.NotHandled;
+
             progress.Report(1.0);
             IFolderItem? result = new SystemFolderItem(new DirectoryInfo(destinationPath), recycleBin);
-            return Task.FromResult(FolderOperationResult.Done(result));
+            return FolderOperationResult.Done(result);
         }
         catch (Exception ex)
         {
-            return Task.FromResult(FolderOperationResult.Failure(ex));
+            return FolderOperationResult.Failure(ex);
         }
     }
 
@@ -330,12 +338,6 @@ public sealed class LocalFileProvider(string rootPath, ILocalRecycleBin? recycle
         while (Directory.Exists(Path.Combine(rootPath, candidate)));
         return candidate;
     }
-
-    private static bool OnSameDrive(string path1, string path2) =>
-        string.Equals(
-            Path.GetPathRoot(path1),
-            Path.GetPathRoot(path2),
-            StringComparison.OrdinalIgnoreCase);
 
     // The copy goes to a temp file next to the destination and replaces it only when complete:
     // a cancelled or failed copy leaves neither a truncated file nor a damaged original (Replace).
