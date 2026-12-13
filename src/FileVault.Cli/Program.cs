@@ -144,7 +144,8 @@ static int Drives()
 {
     var drives = DriveInfo.GetDrives()
         .Where(drive => drive.IsReady)
-        .Select(drive => new LocalDriveItem(drive));
+        .Select(drive => new LocalDriveItem(drive))
+        .Where(drive => drive.IsUserVisible);
 
     foreach (var drive in drives)
     {

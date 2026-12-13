@@ -16,4 +16,8 @@
     <ProjectReference Include="..\FileVault.Core\FileVault.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="FileVault.Local.Tests" />
+  </ItemGroup>
+
 </Project>

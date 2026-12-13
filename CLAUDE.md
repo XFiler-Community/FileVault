@@ -490,6 +490,15 @@ var options = new EnumerationOptions { AttributesToSkip = attrs };
   исключение. Папка, у которой назначение уже есть, идёт через `Directory.Move` (`rename(2)` заменил бы пустую).
 - Тесты: `LocalFileProviderOtherVolumeTests` (на Mac — образ `hdiutil`, на Linux — `/dev/shm`).
 
+### Диски macOS (`LocalDriveItem`, `MacVolumes`)
+
+`DriveInfo.GetDrives()` на Mac отдаёт и служебные тома (`/Volumes/Recovery`, `/System/Volumes/*`, образы
+симулятора). `IsUserVisible` — только `/` и `/Volumes/<имя>` без флага `nobrowse` (`statfs` → `MNT_DONTBROWSE`,
+то, что прячет Finder). `statfs` через `LibraryImport`: на arm64 — `statfs`, на x86_64 — `statfs$INODE64`
+(обычный там заполняет старую короткую структуру). `Name` — имя тома, как в Finder («ADATA UC300»), корень —
+по ссылке в `/Volumes` на `/` («Macintosh HD»); `FullName` остаётся путём. На других ОС `Name` — корень диска.
+Тесты: `LocalDriveItemTests`.
+
 ### Рекурсивное копирование директории (LocalFileProvider.CopyFolderInAsync)
 
 ```csharp
