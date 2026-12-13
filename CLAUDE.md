@@ -477,17 +477,18 @@ if (!showHidden) attrs |= FileAttributes.Hidden;
 var options = new EnumerationOptions { AttributesToSkip = attrs };
 ```
 
-### Определение "того же диска" для нативного MoveFileIn
+### Нативный move (`LocalRename`)
 
-```csharp
-private static bool OnSameDrive(string path1, string path2) =>
-    string.Equals(
-        Path.GetPathRoot(path1),
-        Path.GetPathRoot(path2),
-        StringComparison.OrdinalIgnoreCase);
-```
+Переименование — только если источник и назначение на одном томе; иначе `MoveFileInAsync` копирует
+(`CopyFileInAsync` с прогрессом и отменой) и удаляет источник, а `TryMoveFolderAsync` возвращает `NotHandled`.
+Переименование идёт в `Task.Run` — не на потоке вызывающего (обычно UI).
 
-На Windows: `C:\` == `C:\`. На macOS/Linux: `/` == `/` (всегда true, т.к. один корень).
+- Windows: `Path.GetPathRoot` (`C:\` vs `E:\`), затем `File.Move` / `Directory.Move`.
+- macOS/Linux: корень всегда `/`, а `File.Move` между томами молча копирует весь файл до возврата — без
+  прогресса и отмены (флешка на Mac «вешала» приложение). Поэтому `rename(2)` через `LibraryImport("libc")`:
+  `EXDEV` (18) = другой том → копирование; любая другая ошибка → `File.Move`/`Directory.Move` бросает своё
+  исключение. Папка, у которой назначение уже есть, идёт через `Directory.Move` (`rename(2)` заменил бы пустую).
+- Тесты: `LocalFileProviderOtherVolumeTests` (на Mac — образ `hdiutil`, на Linux — `/dev/shm`).
 
 ### Рекурсивное копирование директории (LocalFileProvider.CopyFolderInAsync)
 
@@ -912,7 +913,7 @@ services.AddTransient<Func<SavedLocation, IFileProvider>>(sp => location => loca
 5. **НЕ проверять `item.Name` в `ContainsFileAsync`** — всегда комбинировать с текущим путём провайдера (был баг в Yandex)
 6. **НЕ использовать `CopyAsync` вместо `MoveAsync`** в `TryMoveFolder` same-provider (был баг в Yandex)
 7. **НЕ возвращать мёртвый код** (был `CreateOptions` который никогда не возвращал `null` но проверка была)
-8. **НЕ дублировать `AreFilesOnSameDrive`/`AreFoldersOnSameDrive`** — одна функция `OnSameDrive(string, string)`
+8. **НЕ определять «тот же том» по корню пути** — на Unix он всегда `/`; только `LocalRename`
 
 ---
 
