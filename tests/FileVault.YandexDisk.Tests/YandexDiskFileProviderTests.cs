@@ -632,6 +632,62 @@ public class YandexDiskFileProviderTests
         Assert.That(await provider.RenameAsync(folder, "New"), Has.Property("IsSuccess").True);
     }
 
+    [Test]
+    public async Task CopyFileInAsync_ReturnsTheFileAsYandexHasIt()
+    {
+        var modified = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        var api = new FakeDiskApi
+        {
+            GetInfo = r => new Resource { Name = "note.txt", Path = r.Path, Type = ResourceType.File, Size = 3, Modified = modified }
+        };
+        var source = new LinkedFileItem("note.txt", 3, new Uri("https://dl.other.cloud/note"));
+
+        var copy = await new YandexDiskFileProvider(api, "disk:/Docs").CopyFileInAsync(source, "disk:/Docs/note.txt",
+            new Progress<double>());
+
+        Assert.That(copy.Result, Is.InstanceOf<YandexDiskFileItem>());
+        Assert.That(copy.Result!.FullName, Is.EqualTo("disk:/Docs/note.txt"));
+        Assert.That(copy.Result.Size, Is.EqualTo(3));
+        Assert.That(copy.Result.ChangedDate, Is.EqualTo(modified));
+    }
+
+    [Test]
+    public async Task CopyFileInAsync_AFailedReadBackStillReportsTheCopyWithItsSize()
+    {
+        var api = new FakeDiskApi { GetInfo = _ => throw new HttpRequestException("Network is unreachable") };
+        var provider = new YandexDiskFileProvider(api, "disk:/Docs");
+        // the listing said 10 bytes, 3 were sent
+        var streamed = await provider.CopyFileInAsync(new LinkedFileItem("note.txt", 10, new Uri("https://dl.other.cloud/note")),
+            "disk:/Docs/note.txt", new Progress<double>());
+        var onDisk = await provider.CopyFileInAsync(new YandexDiskFileItem(FileResource("disk:/a.txt", 42), api),
+            "disk:/Docs/a.txt", new Progress<double>());
+
+        Assert.That(streamed.IsSuccess, Is.True, streamed.ErrorMessage);
+        Assert.That(streamed.Result!.Size, Is.EqualTo(3));
+        Assert.That(streamed.Result.Name, Is.EqualTo("note.txt"));
+        Assert.That(streamed.Result.ChangedDate, Is.EqualTo(DateTimeOffset.Now).Within(TimeSpan.FromMinutes(1)));
+        Assert.That(onDisk.IsSuccess, Is.True, onDisk.ErrorMessage);
+        Assert.That(onDisk.Result!.Size, Is.EqualTo(42));
+    }
+
+    [Test]
+    public async Task MoveFileInAsync_ReturnsTheFileWithItsSize([Values] bool readBackFails)
+    {
+        var api = new FakeDiskApi
+        {
+            GetInfo = r => readBackFails ? throw new HttpRequestException("timeout") : FileResource(r.Path, 42)
+        };
+        var source = new YandexDiskFileItem(FileResource("disk:/a.txt", 42), api);
+
+        var move = await new YandexDiskFileProvider(api, "disk:/Docs").MoveFileInAsync(source, "disk:/Docs/a.txt",
+            new Progress<double>());
+
+        Assert.That(move.IsSuccess, Is.True, move.ErrorMessage);
+        Assert.That(move.Result, Is.InstanceOf<YandexDiskFileItem>());
+        Assert.That(move.Result!.FullName, Is.EqualTo("disk:/Docs/a.txt"));
+        Assert.That(move.Result.Size, Is.EqualTo(42));
+    }
+
     private static Resource FolderResource(string path) => new()
     {
         Name = path[(path.LastIndexOf('/') + 1)..],

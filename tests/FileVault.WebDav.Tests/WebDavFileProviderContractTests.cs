@@ -55,6 +55,21 @@ public class WebDavFileProviderContractTests : FileProviderContractTests
 
     protected override string GetDestPath(string name) => _connection.GetFullName($"{_folder}/{name}");
 
+    [Test]
+    public async Task MoveFileInAsync_StatFailsAfterTheMove_StillReportsTheFile()
+    {
+        // The rename leaves the source name free, so MOVE is the only request before the PROPFIND.
+        await SeedFileAsync("a.bin", [1, 2, 3]);
+        var source = (IFileItem)(await Provider.GetItemsAsync(FileProviderFilter.ShowAll).ToListAsync()).Single();
+        using var cts = new CancellationTokenSource();
+
+        var result = await Provider.MoveFileInAsync(source, GetDestPath("b.bin"), new CancelWhenDone(cts), cts.Token);
+
+        Assert.That(cts.IsCancellationRequested, Is.True);
+        await AssertIsTheFileAsync(result, "b.bin", [1, 2, 3]);
+        Assert.That(result.Result!.ChangedDate, Is.EqualTo(source.ChangedDate));
+    }
+
     public override Task TearDown()
     {
         if (_folder is not null && Directory.Exists(LocalFolder))

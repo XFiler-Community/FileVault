@@ -273,6 +273,7 @@ public sealed class S3FileProvider : ISearchableFileProvider, IFolderSizeProvide
         try
         {
             var destination = ParseDestination(destinationPath);
+            var size = sourceItem.Size;
 
             if (sourceItem is S3FileItem own && own.Connection.IsSameAccount(_connection))
             {
@@ -288,10 +289,14 @@ public sealed class S3FileProvider : ISearchableFileProvider, IFolderSizeProvide
 
                 await using (stream)
                     await Client.UploadAsync(destination, stream, length, progress, ct).ConfigureAwait(false);
+
+                if (length > 0)
+                    size = length;
             }
 
             progress.Report(1);
-            return FileOperationResult<IFileItem>.Success(await FindFileAsync(destination, ct).ConfigureAwait(false));
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destination, size, ct).ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -316,7 +321,8 @@ public sealed class S3FileProvider : ISearchableFileProvider, IFolderSizeProvide
                 }
 
                 progress.Report(1);
-                return FileOperationResult<IFileItem>.Success(await FindFileAsync(destination, ct).ConfigureAwait(false));
+                return FileOperationResult<IFileItem>.Success(
+                    await ReadWrittenAsync(destination, own.Size, ct).ConfigureAwait(false));
             }
 
             var copy = await CopyFileInAsync(sourceItem, destinationPath, progress, ct).ConfigureAwait(false);
@@ -469,10 +475,25 @@ public sealed class S3FileProvider : ISearchableFileProvider, IFolderSizeProvide
         (await Client.HeadAsync(key, ct).ConfigureAwait(false))?.Size
         ?? throw new FileNotFoundException($"'{key}' does not exist.", key);
 
-    private async Task<IFileItem> FindFileAsync(string key, CancellationToken ct) =>
-        await Client.HeadAsync(key, ct).ConfigureAwait(false) is { } info
-            ? new S3FileItem(_connection, key, info.Size, info.LastModified, info.ETag)
-            : new S3PlaceholderFileItem(_connection.FullName(key), S3Path.GetName(key));
+    /// <summary>
+    /// The object a copy or move has just written. It is there whatever the HEAD says: a failed (or cancelled) one must
+    /// not report the transfer as failed, so the known size and the current time stand in.
+    /// </summary>
+    private async Task<IFileItem> ReadWrittenAsync(string key, long knownSize, CancellationToken ct)
+    {
+        S3ObjectInfo? info = null;
+
+        try
+        {
+            info = await Client.HeadAsync(key, ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        return new S3FileItem(_connection, key, info?.Size ?? knownSize, info?.LastModified ?? DateTimeOffset.Now,
+            info?.ETag);
+    }
 
     /// <summary>
     /// Copies every key under <paramref name="from"/> in <paramref name="source"/>'s bucket to the same place under

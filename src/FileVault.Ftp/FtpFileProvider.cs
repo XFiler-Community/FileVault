@@ -108,14 +108,7 @@ public sealed class FtpFileProvider(AsyncFtpClient client, string remotePath) : 
                 await client.MoveDirectory(item.FullName, newPath, FtpRemoteExists.Overwrite, ct).ConfigureAwait(false);
 
             var listing = await TryGetObjectInfoAsync(newPath, ct).ConfigureAwait(false)
-                ?? new FtpListItem
-                {
-                    Name = newName,
-                    FullName = newPath,
-                    Type = isFile ? FtpObjectType.File : FtpObjectType.Directory,
-                    Size = item.Size ?? 0,
-                    Modified = item.ChangedDate.LocalDateTime
-                };
+                ?? KnownObject(newPath, isFile, item.Size ?? 0, item.ChangedDate);
 
             IFileProviderItem renamed = isFile ? new FtpFileItem(listing, client) : new FtpFolderItem(listing, client);
             return FileOperationResult<IFileProviderItem>.Success(renamed);
@@ -126,7 +119,25 @@ public sealed class FtpFileProvider(AsyncFtpClient client, string remotePath) : 
         }
     }
 
-    // The rename has happened: a failed read-back must not report it as failed.
+    /// <summary>
+    /// The file a copy or move has just put at <paramref name="path"/>: read back with MLST when the server has it,
+    /// otherwise made of what is known of it.
+    /// </summary>
+    private async Task<IFileItem> ReadWrittenAsync(string path, long knownSize, DateTimeOffset knownDate,
+        CancellationToken ct) =>
+        new FtpFileItem(await TryGetObjectInfoAsync(path, ct).ConfigureAwait(false)
+                        ?? KnownObject(path, isFile: true, knownSize, knownDate), client);
+
+    private static FtpListItem KnownObject(string path, bool isFile, long size, DateTimeOffset changedDate) => new()
+    {
+        Name = path[(path.LastIndexOf('/') + 1)..],
+        FullName = path,
+        Type = isFile ? FtpObjectType.File : FtpObjectType.Directory,
+        Size = size,
+        Modified = changedDate.LocalDateTime
+    };
+
+    // The rename or transfer has happened: a failed read-back must not report it as failed.
     private async Task<FtpListItem?> TryGetObjectInfoAsync(string path, CancellationToken ct)
     {
         try
@@ -150,8 +161,9 @@ public sealed class FtpFileProvider(AsyncFtpClient client, string remotePath) : 
                 await client.UploadStream(src, destinationPath, FtpRemoteExists.Overwrite, token: ct).ConfigureAwait(false);
             }
             progress.Report(1.0);
-            IFileItem result = new FtpPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, len > 0 ? len : sourceItem.Size, DateTimeOffset.Now, ct)
+                    .ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -178,9 +190,11 @@ public sealed class FtpFileProvider(AsyncFtpClient client, string remotePath) : 
                 if (!copyResult.IsSuccess)
                     return copyResult;
                 await sourceItem.DeleteAsync(ct).ConfigureAwait(false);
+                return copyResult;
             }
-            IFileItem result = new FtpPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, sourceItem.Size, sourceItem.ChangedDate, ct)
+                    .ConfigureAwait(false));
         }
         catch (Exception ex)
         {

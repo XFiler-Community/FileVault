@@ -300,6 +300,23 @@ public class OneDriveClientTests
     }
 
     [Test]
+    public async Task ServerSideCopy_FailedReadOfTheNewItem_StillReportsTheCopyWithItsSize()
+    {
+        _graph.AddFile(_folderId, "a.txt", [1, 2, 3]);
+        var source = await ItemAsync<IFileItem>("a.txt");
+        using var cts = new CancellationTokenSource();
+
+        // 1 is reported when the monitor says "completed", so only the read of the new item is cancelled.
+        var result = await _provider.CopyFileInAsync(source, $"onedrive:{_folderId}/b.txt",
+            new SyncProgress(p => { if (p >= 1) cts.Cancel(); }), cts.Token);
+
+        Assert.That(cts.IsCancellationRequested, Is.True);
+        Assert.That(result.IsSuccess, Is.True, result.ErrorMessage);
+        Assert.That((result.Result!.Name, result.Result.Size), Is.EqualTo(("b.txt", 3L)));
+        Assert.That(((OneDriveFileItem)result.Result).Id, Is.EqualTo(_graph.Find(_folderId, "b.txt")!.Id));
+    }
+
+    [Test]
     public async Task ServerSideCopy_IntoRoot_SendsRealRootIdAndDriveId()
     {
         _graph.AddFile(_folderId, "a.txt", [1]);

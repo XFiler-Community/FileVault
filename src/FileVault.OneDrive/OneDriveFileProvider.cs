@@ -174,7 +174,7 @@ public sealed class OneDriveFileProvider(OneDriveClient client, string folderId 
             {
                 try
                 {
-                    var copied = await client.CopyAsync(own.Id, parentId, fileName, progress, ct).ConfigureAwait(false);
+                    var copied = await client.CopyAsync(own.Item, parentId, fileName, progress, ct).ConfigureAwait(false);
                     progress.Report(1);
                     return FileOperationResult<IFileItem>.Success(new OneDriveFileItem(client, copied));
                 }
@@ -255,7 +255,7 @@ public sealed class OneDriveFileProvider(OneDriveClient client, string folderId 
 
             try
             {
-                var copied = await client.CopyAsync(own.Id, parentId, folderName, progress, ct).ConfigureAwait(false);
+                var copied = await client.CopyAsync(own.Item, parentId, folderName, progress, ct).ConfigureAwait(false);
                 progress.Report(1);
                 return FolderOperationResult.Done(new OneDriveFolderItem(client, copied));
             }

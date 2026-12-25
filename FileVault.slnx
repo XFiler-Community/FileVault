@@ -25,6 +25,7 @@
     <Project Path="tests/FileVault.OneDrive.Tests/FileVault.OneDrive.Tests.csproj" />
     <Project Path="tests/FileVault.S3.Tests/FileVault.S3.Tests.csproj" />
     <Project Path="tests/FileVault.YandexDisk.Tests/FileVault.YandexDisk.Tests.csproj" />
+    <Project Path="tests/FileVault.Sftp.Tests/FileVault.Sftp.Tests.csproj" />
     <Project Path="tests/FileVault.WebDav.Tests/FileVault.WebDav.Tests.csproj" />
   </Folder>
 </Solution>

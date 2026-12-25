@@ -34,6 +34,29 @@ public class S3FileProviderTests
     }
 
     [Test]
+    public async Task CopyAndMove_RefusedHeadAfterwards_StillReportTheFileWithItsSize()
+    {
+        var connection = _s3.Connect(Bucket);
+        _s3.Put(Bucket, "a.txt", [1, 2, 3]);
+        _s3.RefusesHead = true;
+        var provider = new S3FileProvider(connection);
+        var own = (IFileItem)(await provider.GetItemsAsync(FileProviderFilter.Default).ToListAsync()).Single();
+
+        var upload = await provider.CopyFileInAsync(new MemoryFileItem("up.bin", [1, 2, 3, 4]), connection.FullName("up.bin"),
+            new Progress<double>());
+        var copy = await provider.CopyFileInAsync(own, connection.FullName("b.txt"), new Progress<double>());
+        var move = await provider.MoveFileInAsync(own, connection.FullName("c.txt"), new Progress<double>());
+
+        Assert.That(upload.IsSuccess, Is.True, upload.ErrorMessage);
+        Assert.That((upload.Result!.Name, upload.Result.Size), Is.EqualTo(("up.bin", 4L)));
+        Assert.That(copy.IsSuccess, Is.True, copy.ErrorMessage);
+        Assert.That((copy.Result!.Name, copy.Result.Size), Is.EqualTo(("b.txt", 3L)));
+        Assert.That(move.IsSuccess, Is.True, move.ErrorMessage);
+        Assert.That((move.Result!.Name, move.Result.Size), Is.EqualTo(("c.txt", 3L)));
+        Assert.That(_s3.Keys(Bucket), Is.EquivalentTo(new[] { "up.bin", "b.txt", "c.txt" }));
+    }
+
+    [Test]
     public async Task DriveItem_IsTheBucketRoot()
     {
         var connection = _s3.Connect(Bucket);

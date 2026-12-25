@@ -176,6 +176,7 @@ public sealed class WebDavFileProvider : IFileProvider, IFolderSizeProvider, IPa
         try
         {
             var destination = ParseDestination(destinationPath);
+            var size = sourceItem.Size;
 
             if (SameServerPath(sourceItem) is { } source)
             {
@@ -192,10 +193,13 @@ public sealed class WebDavFileProvider : IFileProvider, IFolderSizeProvider, IPa
                 {
                     await UploadAsync(src, len, destination, progress, ct).ConfigureAwait(false);
                 }
+
+                if (len > 0)
+                    size = len;
             }
 
-            IFileItem result = new WebDavPlaceholderFileItem(_connection, destination);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destination, size, DateTimeOffset.Now, ct).ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -225,10 +229,11 @@ public sealed class WebDavFileProvider : IFileProvider, IFolderSizeProvider, IPa
                     return copy;
 
                 await sourceItem.DeleteAsync(ct).ConfigureAwait(false);
+                return copy;
             }
 
-            IFileItem result = new WebDavPlaceholderFileItem(_connection, destination);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destination, sourceItem.Size, sourceItem.ChangedDate, ct).ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -322,6 +327,26 @@ public sealed class WebDavFileProvider : IFileProvider, IFolderSizeProvider, IPa
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The file a copy or move has just put at <paramref name="path"/>, as the server lists it. The transfer has
+    /// happened: a failed (or cancelled) PROPFIND must not report it as failed, so what is known of the file stands in.
+    /// </summary>
+    private async Task<IFileItem> ReadWrittenAsync(string path, long knownSize, DateTimeOffset knownDate,
+        CancellationToken ct)
+    {
+        WebDavResource? written = null;
+
+        try
+        {
+            written = await Client.StatAsync(path, collection: false, quota: false, ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+
+        return new WebDavFileItem(_connection, path, written?.Length ?? knownSize, written?.LastModified ?? knownDate);
+    }
 
     /// <summary>
     /// The first of <c>name</c>, <c>name (2)</c>, … that no file or folder here has, from one listing. Taken names

@@ -27,6 +27,12 @@ internal sealed class FakeS3 : HttpMessageHandler
     public int PageSize { get; set; } = 1000;
     public bool SupportsUploadPartCopy { get; set; } = true;
 
+    /// <summary>When every object was last written, in listings and HEAD alike.</summary>
+    private static readonly DateTimeOffset Written = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>A key that may write but not read answers every HEAD with 403.</summary>
+    public bool RefusesHead { get; set; }
+
     /// <summary>GETs that asked for a byte range (answered with 206).</summary>
     public int RangeRequests { get; private set; }
 
@@ -114,6 +120,9 @@ internal sealed class FakeS3 : HttpMessageHandler
             var query = ParseQuery(rawQuery);
             var method = request.Method.Method;
 
+            if (method == "HEAD" && RefusesHead)
+                return Error(HttpStatusCode.Forbidden, "AccessDenied", "Access Denied.");
+
             if (key.Length == 0)
             {
                 return method switch
@@ -154,7 +163,7 @@ internal sealed class FakeS3 : HttpMessageHandler
                         Content = new ByteArrayContent(method == "HEAD" ? [] : data)
                     };
                     response.Content.Headers.ContentLength = data.Length;
-                    response.Content.Headers.LastModified = DateTimeOffset.UtcNow;
+                    response.Content.Headers.LastModified = Written;
                     response.Headers.TryAddWithoutValidation("ETag", ETag(data));
                     return response;
 
@@ -296,7 +305,7 @@ internal sealed class FakeS3 : HttpMessageHandler
 
                 contents.Add(new XElement(Ns + "Contents",
                     new XElement(Ns + "Key", key),
-                    new XElement(Ns + "LastModified", "2026-10-27T12:00:00.000Z"),
+                    new XElement(Ns + "LastModified", Written.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")),
                     new XElement(Ns + "ETag", ETag(data)),
                     new XElement(Ns + "Size", data.Length),
                     new XElement(Ns + "StorageClass", "STANDARD")));

@@ -231,9 +231,10 @@ public sealed partial class OneDriveClient
     /// <c>POST …/copy</c> into a folder of this drive under <paramref name="name"/>, then polls the monitor URL until the
     /// copy is done and returns the new item. The copy never overwrites: a taken name ends as
     /// <see cref="OneDriveApiException"/> with <c>nameAlreadyExists</c> (OneDrive personal ignores
-    /// <c>conflictBehavior</c> on copy). Cancelling stops the polling, not the copy on the server.
+    /// <c>conflictBehavior</c> on copy). Cancelling stops the polling, not the copy on the server. A finished copy whose
+    /// new item cannot be read is still a finished copy: the source's own metadata stands in.
     /// </summary>
-    internal async Task<GraphDriveItem> CopyAsync(string sourceId, string parentId, string name,
+    internal async Task<GraphDriveItem> CopyAsync(GraphDriveItem source, string parentId, string name,
         IProgress<double>? progress, CancellationToken ct)
     {
         var root = await GetRootReferenceAsync(ct).ConfigureAwait(false);
@@ -241,7 +242,7 @@ public sealed partial class OneDriveClient
 
         Uri monitor;
 
-        using (var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Post, Resolve($"{ItemPath(sourceId)}/copy"))
+        using (var response = await SendAsync(() => new HttpRequestMessage(HttpMethod.Post, Resolve($"{ItemPath(source.Id)}/copy"))
                {
                    Content = JsonContent.Create(new GraphCopyRequest(new GraphParentReference(parent, root.DriveId), name),
                        OneDriveJsonContext.Default.GraphCopyRequest)
@@ -254,8 +255,21 @@ public sealed partial class OneDriveClient
 
         var resourceId = await WaitForCopyAsync(monitor, progress, ct).ConfigureAwait(false);
 
-        return await GetJsonAsync($"{ItemPath(resourceId)}?$select={ItemSelect}", OneDriveJsonContext.Default.GraphDriveItem,
-            ct).ConfigureAwait(false);
+        try
+        {
+            return await GetJsonAsync($"{ItemPath(resourceId)}?$select={ItemSelect}",
+                OneDriveJsonContext.Default.GraphDriveItem, ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return source with
+            {
+                Id = resourceId,
+                Name = name,
+                LastModifiedDateTime = DateTimeOffset.Now,
+                ParentReference = new GraphItemReference(parent, root.DriveId, null, null)
+            };
+        }
     }
 
     /// <summary>

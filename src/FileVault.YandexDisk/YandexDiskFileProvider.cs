@@ -331,6 +331,30 @@ public sealed class YandexDiskFileProvider(IDiskApi api, string remotePath) : IS
         }
     }
 
+    // The transfer has happened: a failed (or cancelled) read must not report it as failed, so what is known of the
+    // file stands in.
+    private async Task<IFileItem> ReadWrittenAsync(string path, long knownSize, DateTimeOffset knownDate,
+        CancellationToken ct)
+    {
+        try
+        {
+            var resource = await api.MetaInfo.GetInfoAsync(new ResourceRequest { Path = path, Limit = 1 }, ct)
+                .ConfigureAwait(false);
+            return new YandexDiskFileItem(resource, api);
+        }
+        catch (Exception)
+        {
+            return new YandexDiskFileItem(new Resource
+            {
+                Name = path[(path.LastIndexOf('/') + 1)..],
+                Path = path,
+                Type = ResourceType.File,
+                Size = knownSize,
+                Modified = knownDate
+            }, api);
+        }
+    }
+
     public async Task<FileOperationResult<IFileItem>> CopyFileInAsync(IFileItem sourceItem, string destinationPath,
         IProgress<double> progress, CancellationToken ct = default)
     {
@@ -338,6 +362,8 @@ public sealed class YandexDiskFileProvider(IDiskApi api, string remotePath) : IS
 
         try
         {
+            var size = sourceItem.Size;
+
             if (sourceItem is YandexDiskFileItem ydItem && IsSameAccount(ydItem.Api))
             {
                 await api.Commands.CopyAndWaitAsync(
@@ -357,9 +383,12 @@ public sealed class YandexDiskFileProvider(IDiskApi api, string remotePath) : IS
                     var link = await api.Files.GetUploadLinkAsync(destinationPath, overwrite: true, ct).ConfigureAwait(false);
                     await api.Files.UploadWithProgressAsync(link, src, len, v => progress.Report(v), ct).ConfigureAwait(false);
                 }
+
+                if (len > 0)
+                    size = len;
             }
-            IFileItem result = new YandexDiskPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, size, DateTimeOffset.Now, ct).ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -410,9 +439,11 @@ public sealed class YandexDiskFileProvider(IDiskApi api, string remotePath) : IS
                 if (!copyResult.IsSuccess)
                     return copyResult;
                 await sourceItem.DeleteAsync(ct).ConfigureAwait(false);
+                return copyResult;
             }
-            IFileItem result = new YandexDiskPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, sourceItem.Size, sourceItem.ChangedDate, ct)
+                    .ConfigureAwait(false));
         }
         catch (Exception ex)
         {

@@ -21,21 +21,28 @@ public class FtpFileProviderContractTests : FileProviderContractTests
     [OneTimeSetUp]
     public async Task StartContainer()
     {
-        _container = new ContainerBuilder("delfer/alpine-ftp-server")
-            .WithPortBinding(21, true)
-            .WithPortBinding(21100, true)
-            .WithPortBinding(21101, true)
-            .WithPortBinding(21102, true)
-            .WithPortBinding(21103, true)
-            .WithPortBinding(21104, true)
-            .WithPortBinding(21105, true)
-            .WithEnvironment("USERS", $"{FtpUser}|{FtpPass}")
-            .WithEnvironment("MIN_PORT", "21100")
-            .WithEnvironment("MAX_PORT", "21105")
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilContainerIsHealthy())
-            .Build();
+        try
+        {
+            _container = new ContainerBuilder("delfer/alpine-ftp-server")
+                .WithPortBinding(21, true)
+                .WithPortBinding(21100, true)
+                .WithPortBinding(21101, true)
+                .WithPortBinding(21102, true)
+                .WithPortBinding(21103, true)
+                .WithPortBinding(21104, true)
+                .WithPortBinding(21105, true)
+                .WithEnvironment("USERS", $"{FtpUser}|{FtpPass}")
+                .WithEnvironment("MIN_PORT", "21100")
+                .WithEnvironment("MAX_PORT", "21105")
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilContainerIsHealthy())
+                .Build();
 
-        await _container.StartAsync();
+            await _container.StartAsync();
+        }
+        catch (DockerUnavailableException)
+        {
+            Assert.Ignore("Docker is not running; FtpRcloneContractTests cover the same contract.");
+        }
 
         var ftpPort = _container.GetMappedPublicPort(21);
         _client = new AsyncFtpClient("localhost", FtpUser, FtpPass, ftpPort);
@@ -48,10 +55,17 @@ public class FtpFileProviderContractTests : FileProviderContractTests
     [OneTimeTearDown]
     public async Task StopContainer()
     {
-        await _client.Disconnect();
-        _client.Dispose();
-        await _container.StopAsync();
-        await _container.DisposeAsync();
+        if (_client is not null)
+        {
+            await _client.Disconnect();
+            _client.Dispose();
+        }
+
+        if (_container is not null)
+        {
+            await _container.StopAsync();
+            await _container.DisposeAsync();
+        }
     }
 
     protected override async Task<IFileProvider> CreateProviderAsync()

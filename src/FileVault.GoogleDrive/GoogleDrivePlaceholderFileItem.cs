@@ -2,7 +2,7 @@ using FileVault.Core;
 
 namespace FileVault.GoogleDrive;
 
-internal sealed class GoogleDrivePlaceholderFileItem(string destinationPath) : IFileItem
+internal sealed class GoogleDrivePlaceholderFileItem(string destinationPath, long size = 0) : IFileItem
 {
     // destinationPath is "gdrive:<parentId>/<fileName>"
     private string FileName => Path.GetFileName(destinationPath.Replace('/', System.IO.Path.DirectorySeparatorChar));
@@ -12,8 +12,8 @@ internal sealed class GoogleDrivePlaceholderFileItem(string destinationPath) : I
     public bool IsHidden => false;
     public bool IsSystem => false;
     public DateTimeOffset ChangedDate => DateTimeOffset.Now;
-    public long Size => 0;
-    long? IFileProviderItem.Size => 0;
+    public long Size => size;
+    long? IFileProviderItem.Size => size;
     public string Extension => Path.GetExtension(GetFileName());
     public string NameWithoutExtension => Path.GetFileNameWithoutExtension(GetFileName());
 

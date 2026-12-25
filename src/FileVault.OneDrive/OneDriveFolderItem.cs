@@ -12,6 +12,8 @@ public sealed class OneDriveFolderItem : IFolderItem, IPublicLinkItem
         _item = item;
     }
 
+    internal GraphDriveItem Item => _item;
+
     public OneDriveClient Client { get; }
     public string Id => _item.Id;
     public string? ParentId => _item.ParentReference?.Id;
