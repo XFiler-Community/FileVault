@@ -285,6 +285,33 @@ public class GitHubRepositoryTests
     }
 
     [Test]
+    public async Task CopyAndMove_FailedReadBack_StillReportTheFileWithItsSize()
+    {
+        _github.Commit("a.md", "own");
+        var provider = _repository.CreateProvider();
+        var own = (GitHubFileItem)(await List()).Single();
+        using var copied = new CancellationTokenSource();
+        using var moved = new CancellationTokenSource();
+
+        // The first read of the branch after its update is the read-back.
+        _github.FailNextRefReadAfterUpdate = true;
+        var upload = await provider.CopyFileInAsync(new MemoryFile("up.bin", [1, 2, 3, 4]), _repository.FullName("up.bin"),
+            new Progress<double>());
+        // 1 is reported once the commit has landed.
+        var copy = await provider.CopyFileInAsync(own, _repository.FullName("b.md"), new CancelWhenDone(copied), copied.Token);
+        var move = await provider.MoveFileInAsync(own, _repository.FullName("c.md"), new CancelWhenDone(moved), moved.Token);
+
+        Assert.That(upload.IsSuccess, Is.True, upload.ErrorMessage);
+        Assert.That((upload.Result!.Name, upload.Result.Size), Is.EqualTo(("up.bin", 4L)));
+        Assert.That(((GitHubFileItem)upload.Result).BlobSha, Is.EqualTo(GitHubRepository.BlobSha([1, 2, 3, 4])));
+        Assert.That(copy.IsSuccess, Is.True, copy.ErrorMessage);
+        Assert.That((copy.Result!.Name, copy.Result.Size), Is.EqualTo(("b.md", 3L)));
+        Assert.That(move.IsSuccess, Is.True, move.ErrorMessage);
+        Assert.That((move.Result!.Name, move.Result.Size), Is.EqualTo(("c.md", 3L)));
+        Assert.That(await ReadText(move.Result), Is.EqualTo("own"));
+    }
+
+    [Test]
     public async Task FolderOperations_AreSingleCommits()
     {
         _github.Commit(new Dictionary<string, byte[]?>
@@ -579,6 +606,15 @@ public class GitHubRepositoryTests
         var info = await _repository.GetInfoAsync();
 
         Assert.That(info, Is.EqualTo(new GitHubRepositoryInfo("main", true)));
+    }
+
+    private sealed class CancelWhenDone(CancellationTokenSource cts) : IProgress<double>
+    {
+        public void Report(double value)
+        {
+            if (value >= 1)
+                cts.Cancel();
+        }
     }
 
     private sealed class MemoryFile(string name, byte[] content) : IFileItem

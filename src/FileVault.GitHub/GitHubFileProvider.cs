@@ -172,7 +172,8 @@ public sealed class GitHubFileProvider(GitHubRepository repository, string path 
                     null, ct).ConfigureAwait(false);
                 progress.Report(1);
 
-                return FileOperationResult<IFileItem>.Success(await FindFileAsync(destination, ct).ConfigureAwait(false));
+                return FileOperationResult<IFileItem>.Success(
+                    await ReadWrittenAsync(own.Entry with { Path = destination }, ct).ConfigureAwait(false));
             }
 
             var content = await ReadAllAsync(sourceItem, progress, ct).ConfigureAwait(false);
@@ -201,7 +202,8 @@ public sealed class GitHubFileProvider(GitHubRepository repository, string path 
                         $"Move {own.Path} to {destination}", null, ct).ConfigureAwait(false);
 
                 progress.Report(1);
-                return FileOperationResult<IFileItem>.Success(await FindFileAsync(destination, ct).ConfigureAwait(false));
+                return FileOperationResult<IFileItem>.Success(
+                    await ReadWrittenAsync(own.Entry with { Path = destination }, ct).ConfigureAwait(false));
             }
 
             var copy = await CopyFileInAsync(sourceItem, destinationPath, progress, ct).ConfigureAwait(false);
@@ -345,7 +347,26 @@ public sealed class GitHubFileProvider(GitHubRepository repository, string path 
 
         await repository.CommitAsync([GitHubChange.Put(file, content)], message, null, ct).ConfigureAwait(false);
 
-        return await FindFileAsync(file, ct).ConfigureAwait(false);
+        return await ReadWrittenAsync(new GitHubEntry(file, GitHubEntryKind.File, GitHubRepository.BlobSha(content),
+            "100644", content.Length, IsLfs: false), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The file a commit has just written. The commit has landed: a failed (or cancelled) read-back must not report it
+    /// as failed, so the entry it was meant to become, <paramref name="known"/>, stands in.
+    /// </summary>
+    private async Task<IFileItem> ReadWrittenAsync(GitHubEntry known, CancellationToken ct)
+    {
+        try
+        {
+            if (await FindFileAsync(known.Path, ct).ConfigureAwait(false) is GitHubFileItem file)
+                return file;
+        }
+        catch (Exception)
+        {
+        }
+
+        return new GitHubFileItem(repository, known, DateTimeOffset.Now);
     }
 
     // The commit has landed: a failed read-back must not report the rename as failed.

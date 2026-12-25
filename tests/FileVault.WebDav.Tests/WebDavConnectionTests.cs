@@ -185,6 +185,34 @@ public class WebDavConnectionTests
         Assert.That(result.Exception, Is.InstanceOf<ArgumentException>());
     }
 
+    [Test]
+    public async Task CopyIn_ReturnsTheUploadedFile_EvenWhenItCannotBeReadBack([Values] bool readBackFails)
+    {
+        var handler = new CannedHandler(request => request.Method.Method switch
+        {
+            "PROPFIND" when readBackFails => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            "PROPFIND" => MultiStatus("""
+                <D:multistatus xmlns:D="DAV:"><D:response><D:href>/up.bin</D:href><D:propstat><D:prop><D:resourcetype/>
+                  <D:getcontentlength>4</D:getcontentlength><D:getlastmodified>Fri, 25 Dec 2026 10:00:00 GMT</D:getlastmodified>
+                </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>
+                """),
+            "PUT" or "MOVE" => new HttpResponseMessage(HttpStatusCode.Created),
+            var other => throw new AssertionException($"unexpected {other}")
+        });
+        using var connection = new WebDavConnection { BaseUri = new Uri("https://h/"), Handler = handler };
+
+        var result = await new WebDavFileProvider(connection).CopyFileInAsync(new FakeFile("/tmp/up.bin", [1, 2, 3, 4]),
+            "webdavs://h/up.bin", new Progress<double>());
+
+        Assert.That(result.IsSuccess, Is.True, result.ErrorMessage);
+        Assert.That(result.Result, Is.InstanceOf<WebDavFileItem>());
+        Assert.That(result.Result!.FullName, Is.EqualTo("webdavs://h/up.bin"));
+        Assert.That(result.Result.Size, Is.EqualTo(4));
+        Assert.That(result.Result.ChangedDate, readBackFails
+            ? Is.EqualTo(DateTimeOffset.Now).Within(TimeSpan.FromMinutes(1))
+            : Is.EqualTo(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero)));
+    }
+
     private static HttpResponseMessage MultiStatus(string xml) => new(HttpStatusCode.MultiStatus)
     {
         Content = new StringContent(xml, Encoding.UTF8, "application/xml")
@@ -196,20 +224,20 @@ public class WebDavConnectionTests
             Task.FromResult(respond(request));
     }
 
-    private sealed class FakeFile(string fullName) : IFileItem
+    private sealed class FakeFile(string fullName, byte[]? content = null) : IFileItem
     {
         public string Name => Path.GetFileName(fullName);
         public string FullName => fullName;
         public bool IsHidden => false;
         public bool IsSystem => false;
         public DateTimeOffset ChangedDate => DateTimeOffset.Now;
-        long? IFileProviderItem.Size => 0;
-        public long Size => 0;
+        long? IFileProviderItem.Size => Size;
+        public long Size => content?.Length ?? 0;
         public string Extension => Path.GetExtension(fullName);
         public string NameWithoutExtension => Path.GetFileNameWithoutExtension(fullName);
 
         public Task<(Stream stream, long totalBytes)> OpenReadAsync(CancellationToken ct = default) =>
-            Task.FromResult<(Stream, long)>((new MemoryStream(), 0));
+            Task.FromResult<(Stream, long)>((new MemoryStream(content ?? []), Size));
 
         public Task DeleteAsync(CancellationToken ct = default) => Task.CompletedTask;
     }

@@ -25,7 +25,8 @@ tests/
   FileVault.Contract.Tests/ ← abstract base class; no concrete tests
   FileVault.Core.Tests/
   FileVault.Local.Tests/
-  FileVault.Ftp.Tests/
+  FileVault.Ftp.Tests/         ← contract against `rclone serve ftp`, and against an FTP server in Docker
+  FileVault.Sftp.Tests/        ← contract against `rclone serve sftp`
   FileVault.GoogleDrive.Tests/
   FileVault.YandexDisk.Tests/  ← unit tests on a fake IDiskApi
   FileVault.GitHub.Tests/      ← contract + unit tests on an in-memory GitHub (FakeGitHub); live read test opt-in
@@ -139,6 +140,7 @@ Global properties from Directory.Build.props apply — don't repeat TargetFramew
 | `RenameItemAsync` | Rename in place and return the item under its new name: from the backend's answer (Google Drive, Dropbox, OneDrive), a read-back (SFTP stat, Yandex Disk resource, FTP MLST, GitHub head) or the item's own metadata (WebDAV, FTP without MLST; S3 file dated now). A failed read-back after a successful rename returns a placeholder, never a Failure. `RenameAsync` (bool) stays for existing callers and delegates to it; the interface's default `RenameItemAsync` (for outside providers) re-lists the folder. |
 | `CreateFolderAsync` | Resolve name conflict before creating (append ` (2)`, ` (3)`, …). |
 | `CopyFileInAsync` | Always works cross-provider via `sourceItem.OpenReadAsync()` → upload. Same-provider may optimize server-side. Write through a temp file — see [Partial files](#partial-files). Pass `ct` into every read/write so cancellation stops the transfer mid-file. |
+| Item returned by `CopyFileInAsync` / `MoveFileInAsync` | The new file as the backend has it: real size, date and content, never a placeholder (the client shows it as is, and opening a placeholder reads 0 bytes). From the backend's answer (Google Drive, Dropbox, OneDrive) or one stat after the transfer (WebDAV, SFTP, FTP MLST, Yandex Disk, S3, GitHub). A failed or cancelled stat after a finished transfer is not a Failure: the item is built from the known length and the current date (a move: the source's size and date). |
 | `MoveFileInAsync` | Same-drive/same-provider → native move. Cross-provider → `CopyFileInAsync` + `sourceItem.DeleteAsync()`. Source path == destination on the same provider → no-op. |
 | `CopyFolderInAsync` | Return `Success(null)` if native folder copy not supported. `null` result is **not an error** — it is the signal for the orchestrator to recurse. FTP always returns `Success(null)`. |
 | `TryMoveFolderAsync` | Return `Success(null)` for cross-provider. Use native API only for same-provider moves. |
@@ -226,7 +228,7 @@ A cancelled or failed copy must leave no partial destination file, and a failed 
 
 ### Placeholder items
 
-Used when the provider API doesn't return full metadata after a write operation. Rules:
+Used for a destination resolved before a transfer, and for a new folder or empty file whose metadata the provider API doesn't return. Never the result of a file copy or move. Rules:
 - `internal sealed` — never expose outside the provider assembly.
 - `OpenReadAsync` → empty `MemoryStream`, `totalBytes = 0`.
 - `DeleteAsync` → no-op.

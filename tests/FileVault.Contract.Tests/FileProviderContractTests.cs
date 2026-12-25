@@ -94,6 +94,86 @@ public abstract class FileProviderContractTests
         Assert.That(await FileExistsAsync("moved.txt"), Is.True);
     }
 
+    // The caller shows the returned item as it is: a size of 0 or an item that opens empty is a bug, not a detail.
+    [Test]
+    public async Task CopyFileInAsync_FromElsewhere_ReturnsTheNewFile()
+    {
+        byte[] data = [1, 2, 3, 4, 5];
+
+        var result = await Provider.CopyFileInAsync(new ContentFileItem("upload.bin", data), GetDestPath("upload.bin"),
+            new NullProgress());
+
+        await AssertIsTheFileAsync(result, "upload.bin", data);
+        await AssertIsAsListedAsync(result.Result!);
+    }
+
+    [Test]
+    public async Task CopyFileInAsync_SameProvider_ReturnsTheNewFile()
+    {
+        byte[] data = [1, 2, 3, 4, 5];
+        await SeedFileAsync("source.bin", data);
+        var source = (IFileItem)(await Provider.GetItemsAsync(FileProviderFilter.ShowAll).ToListAsync()).Single();
+
+        var result = await Provider.CopyFileInAsync(source, GetDestPath("copy.bin"), new NullProgress());
+
+        await AssertIsTheFileAsync(result, "copy.bin", data);
+        await AssertIsAsListedAsync(result.Result!);
+    }
+
+    [Test]
+    public async Task MoveFileInAsync_FromElsewhere_ReturnsTheNewFileAndDeletesTheSource()
+    {
+        byte[] data = [1, 2, 3, 4, 5];
+        var source = new ContentFileItem("upload.bin", data);
+
+        var result = await Provider.MoveFileInAsync(source, GetDestPath("upload.bin"), new NullProgress());
+
+        await AssertIsTheFileAsync(result, "upload.bin", data);
+        await AssertIsAsListedAsync(result.Result!);
+        Assert.That(source.Deleted, Is.True);
+    }
+
+    [Test]
+    public async Task MoveFileInAsync_SameProvider_ReturnsTheMovedFile()
+    {
+        byte[] data = [1, 2, 3, 4, 5];
+        await SeedFileAsync("source.bin", data);
+        var source = (IFileItem)(await Provider.GetItemsAsync(FileProviderFilter.ShowAll).ToListAsync()).Single();
+
+        var result = await Provider.MoveFileInAsync(source, GetDestPath("moved.bin"), new NullProgress());
+
+        await AssertIsTheFileAsync(result, "moved.bin", data);
+        await AssertIsAsListedAsync(result.Result!);
+    }
+
+    /// <summary>The transfer succeeded and its item has the name, the size and the content of the new file.</summary>
+    protected static async Task AssertIsTheFileAsync(FileOperationResult<IFileItem> result, string name, byte[] data)
+    {
+        Assert.That(result.IsSuccess, Is.True, result.ErrorMessage);
+        var item = result.Result!;
+        Assert.That(item.Name, Is.EqualTo(name));
+        Assert.That(item.Size, Is.EqualTo(data.Length));
+        Assert.That(((IFileProviderItem)item).Size, Is.EqualTo(data.Length));
+
+        var (stream, _) = await item.OpenReadAsync();
+        await using (stream)
+        {
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            Assert.That(buffer.ToArray(), Is.EqualTo(data));
+        }
+    }
+
+    private async Task AssertIsAsListedAsync(IFileItem item)
+    {
+        var listed = (await Provider.GetItemsAsync(FileProviderFilter.ShowAll).ToListAsync())
+            .Single(i => i.Name == item.Name);
+        Assert.That(item.FullName, Is.EqualTo(listed.FullName));
+        Assert.That(item.Size, Is.EqualTo(listed.Size));
+        // Listings may round the time: a plain FTP LIST has no seconds.
+        Assert.That(item.ChangedDate, Is.EqualTo(listed.ChangedDate).Within(TimeSpan.FromMinutes(2)));
+    }
+
     [Test]
     public async Task DeleteAsync_RemovesItems()
     {
@@ -237,6 +317,41 @@ public abstract class FileProviderContractTests
             => Task.FromResult<(Stream, long)>((new MemoryStream(), 0));
 
         public Task DeleteAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    /// <summary>A file of some other provider.</summary>
+    protected sealed class ContentFileItem(string name, byte[] content) : IFileItem
+    {
+        public bool Deleted { get; private set; }
+
+        public string Name => name;
+        public string FullName => "elsewhere:" + name;
+        public bool IsHidden => false;
+        public bool IsSystem => false;
+        public DateTimeOffset ChangedDate => DateTimeOffset.UnixEpoch;
+        long? IFileProviderItem.Size => content.Length;
+        public long Size => content.Length;
+        public string Extension => Path.GetExtension(name);
+        public string NameWithoutExtension => Path.GetFileNameWithoutExtension(name);
+
+        public Task<(Stream stream, long totalBytes)> OpenReadAsync(CancellationToken ct = default)
+            => Task.FromResult<(Stream, long)>((new MemoryStream(content), content.Length));
+
+        public Task DeleteAsync(CancellationToken ct = default)
+        {
+            Deleted = true;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Cancels when the transfer reports its end: whatever the provider asks after that fails.</summary>
+    protected sealed class CancelWhenDone(CancellationTokenSource cts) : IProgress<double>
+    {
+        public void Report(double value)
+        {
+            if (value >= 1)
+                cts.Cancel();
+        }
     }
 
     protected sealed class NullProgress : IProgress<double>

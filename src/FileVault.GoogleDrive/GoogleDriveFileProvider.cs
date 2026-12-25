@@ -354,7 +354,7 @@ public sealed class GoogleDriveFileProvider(DriveService service, string folderI
                     progress.Report(1.0);
                     IFileItem result = uploadRequest.ResponseBody is { } f
                         ? new GoogleDriveFileItem(f, service)
-                        : new GoogleDrivePlaceholderFileItem(destinationPath);
+                        : new GoogleDrivePlaceholderFileItem(destinationPath, len > 0 ? len : sourceItem.Size);
                     return FileOperationResult<IFileItem>.Success(result);
                 }
             }

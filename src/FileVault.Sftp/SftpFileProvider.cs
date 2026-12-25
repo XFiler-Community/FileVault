@@ -127,6 +127,21 @@ public sealed class SftpFileProvider(SftpClient client, string remotePath) : IFi
         }
     }
 
+    // The transfer has happened: a failed (or cancelled) stat must not report it as failed, so what is known of the
+    // file stands in.
+    private async Task<IFileItem> ReadWrittenAsync(string path, long knownSize, DateTimeOffset knownDate,
+        CancellationToken ct)
+    {
+        try
+        {
+            return new SftpFileItem(await client.GetAsync(path, ct).ConfigureAwait(false), client);
+        }
+        catch (Exception)
+        {
+            return new SftpFileItem(path, knownSize, knownDate, client);
+        }
+    }
+
     public async Task<FileOperationResult<IFileItem>> CopyFileInAsync(IFileItem sourceItem, string destinationPath,
         IProgress<double> progress, CancellationToken ct = default)
     {
@@ -137,8 +152,9 @@ public sealed class SftpFileProvider(SftpClient client, string remotePath) : IFi
             {
                 await UploadAsync(src, len, destinationPath, progress, ct).ConfigureAwait(false);
             }
-            IFileItem result = new SftpPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, len > 0 ? len : sourceItem.Size, DateTimeOffset.Now, ct)
+                    .ConfigureAwait(false));
         }
         catch (Exception ex)
         {
@@ -164,9 +180,11 @@ public sealed class SftpFileProvider(SftpClient client, string remotePath) : IFi
                 if (!copyResult.IsSuccess)
                     return copyResult;
                 await sourceItem.DeleteAsync(ct).ConfigureAwait(false);
+                return copyResult;
             }
-            IFileItem result = new SftpPlaceholderFileItem(destinationPath);
-            return FileOperationResult<IFileItem>.Success(result);
+            return FileOperationResult<IFileItem>.Success(
+                await ReadWrittenAsync(destinationPath, sourceItem.Size, sourceItem.ChangedDate, ct)
+                    .ConfigureAwait(false));
         }
         catch (Exception ex)
         {

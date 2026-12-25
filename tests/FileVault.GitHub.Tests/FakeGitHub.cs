@@ -41,6 +41,11 @@ internal sealed class FakeGitHub : HttpMessageHandler
     /// <summary>Runs once just before the next branch update is checked: a push that lands in between.</summary>
     public Action? BeforeRefUpdate { get; set; }
 
+    /// <summary>The first read of a branch after its next update is refused: a commit that landed but cannot be read back.</summary>
+    public bool FailNextRefReadAfterUpdate { get; set; }
+
+    private bool _failRefRead;
+
     public int CommitCount => _commits.Count;
 
     /// <summary>A recursive tree with more entries than this is cut short and marked truncated, as GitHub does past 100 000.</summary>
@@ -156,6 +161,7 @@ internal sealed class FakeGitHub : HttpMessageHandler
         return (method, rest) switch
         {
             ("GET", "") => Json(new JsonObject { ["default_branch"] = "main", ["private"] = true }),
+            ("GET", _) when rest.StartsWith("/git/ref/heads/") && _failRefRead => RefuseRefRead(),
             ("GET", _) when rest.StartsWith("/git/ref/heads/") => RefJson(rest["/git/ref/heads/".Length..]),
             ("PATCH", _) when rest.StartsWith("/git/refs/heads/") => UpdateRef(rest["/git/refs/heads/".Length..], JsonNode.Parse(body!)!),
             ("GET", _) when rest.StartsWith("/git/commits/") => Json(GitCommitJson(_commits[rest["/git/commits/".Length..]])),
@@ -202,7 +208,14 @@ internal sealed class FakeGitHub : HttpMessageHandler
             return Json(HttpStatusCode.UnprocessableEntity, new JsonObject { ["message"] = "Update is not a fast forward" });
 
         _branches[branch] = sha;
+        (_failRefRead, FailNextRefReadAfterUpdate) = (FailNextRefReadAfterUpdate, false);
         return RefJson(branch);
+    }
+
+    private HttpResponseMessage RefuseRefRead()
+    {
+        _failRefRead = false;
+        return Json(HttpStatusCode.Forbidden, new JsonObject { ["message"] = "Forbidden" });
     }
 
     private HttpResponseMessage CreateCommit(JsonNode body)

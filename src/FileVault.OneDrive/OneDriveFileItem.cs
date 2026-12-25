@@ -24,6 +24,8 @@ public sealed class OneDriveFileItem : IThumbnailItem, IPublicLinkItem, ITempora
         _item = item;
     }
 
+    internal GraphDriveItem Item => _item;
+
     public OneDriveClient Client { get; }
     public string Id => _item.Id;
 
