@@ -34,6 +34,8 @@ tests/
   FileVault.Dropbox.Tests/     ← contract + unit tests on an in-memory Dropbox (FakeDropbox); live read test opt-in
   FileVault.OneDrive.Tests/    ← contract + unit tests on an in-memory Graph (FakeGraph); live read test opt-in
   FileVault.S3.Tests/          ← SigV4 vectors, contract + unit tests on an in-memory S3 (FakeS3); Integration: rclone serve s3
+scripts/live-check.sh          ← the SFTP and WebDAV contract against a real server (`Live` tests, ignored without
+                                 `FILEVAULT_LIVE_*`); asks for the password, saves it nowhere
 ```
 
 ---

@@ -287,6 +287,12 @@ internal sealed class WebDavClient : IDisposable
 
         using var response = await SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
+        if (IsRedirectToFolder(uri, request, response))
+        {
+            var folderUri = new Uri(uri.AbsoluteUri + "/");
+            return await PropFindAsync(folderUri, path, depth, body, notFoundIsNull, ct).ConfigureAwait(false);
+        }
+
         if (notFoundIsNull && response.StatusCode == HttpStatusCode.NotFound)
             return null;
 
@@ -294,6 +300,28 @@ internal sealed class WebDavClient : IDisposable
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         return await WebDavMultiStatus.ParseAsync(stream, uri, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Apache (Hetzner Storage Box) redirects a folder asked for without the final slash. HttpClient follows, but
+    /// drops the Authorization header, and the answer is a 401 that looks like a wrong password. The caller asks
+    /// again at its own address with the slash, so the credentials never go where a redirect points.
+    /// </summary>
+    private static bool IsRedirectToFolder(Uri uri, HttpRequestMessage request, HttpResponseMessage response)
+    {
+        if (uri.AbsolutePath.EndsWith('/'))
+            return false;
+
+        // Followed: the handler has changed the address of the request. Not followed: a 3xx with a Location.
+        var target = request.RequestUri is { } sent && sent != uri ? sent
+            : (int)response.StatusCode is >= 300 and < 400 ? response.Headers.Location
+            : null;
+
+        if (target is null)
+            return false;
+
+        var path = target.IsAbsoluteUri ? target.AbsolutePath : target.OriginalString;
+        return path.EndsWith('/');
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completion,
