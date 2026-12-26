@@ -297,17 +297,26 @@ public sealed class SftpFileProvider(SftpClient client, string remotePath) : IFi
         var tempPath = GetPartialPath(destinationPath);
         try
         {
-            var dst = await client.OpenAsync(tempPath, FileMode.CreateNew, FileAccess.Write, ct).ConfigureAwait(false);
-            await using (dst)
-            {
-                await FileOperationsHelper.CopyAsync(src, totalBytes, dst, progress, ct).ConfigureAwait(false);
-            }
+            // Not a stream from OpenAsync: it waits for the server after every 32 KB, which at 40 ms to the server is
+            // 0.7 MB/s on any line. UploadFileAsync sends the next blocks while the answers are on their way.
+            await client.UploadFileAsync(src, tempPath, canOverride: false, new UploadProgress(progress, totalBytes), ct)
+                .ConfigureAwait(false);
+            progress.Report(1.0);
             await ReplaceAsync(tempPath, destinationPath, ct).ConfigureAwait(false);
         }
         catch
         {
             await TryDeleteFileAsync(tempPath).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private sealed class UploadProgress(IProgress<double> progress, long totalBytes) : IProgress<UploadFileProgressReport>
+    {
+        public void Report(UploadFileProgressReport value)
+        {
+            if (totalBytes > 0)
+                progress.Report((double)value.TotalBytesUploaded / totalBytes);
         }
     }
 
