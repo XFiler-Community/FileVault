@@ -431,3 +431,5 @@ FodyWeavers.xsd
 #JetBrains
 .idea/
 *.sln.iml
+# Result of scripts/live-check.sh
+scripts/live-check.log
