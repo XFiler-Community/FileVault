@@ -34,7 +34,7 @@ tests/
   FileVault.Dropbox.Tests/     ← contract + unit tests on an in-memory Dropbox (FakeDropbox); live read test opt-in
   FileVault.OneDrive.Tests/    ← contract + unit tests on an in-memory Graph (FakeGraph); live read test opt-in
   FileVault.S3.Tests/          ← SigV4 vectors, contract + unit tests on an in-memory S3 (FakeS3); Integration: rclone serve s3
-scripts/live-check.sh          ← the SFTP and WebDAV contract against a real server (`Live` tests, ignored without
+scripts/live-check.sh          ← the SFTP, WebDAV and S3 contract against a real server (`Live` tests, ignored without
                                  `FILEVAULT_LIVE_*`); asks for the password, saves it nowhere
 ```
 
@@ -362,6 +362,12 @@ Clients decide whether to use these strings, their own saved-location model, or 
   presigned URLs expire.
 - `rclone serve s3` stores keys as files, so it cannot keep folder markers: the rclone contract fixture skips
   `CreateFolderAsync_ReturnsItemAndCreatesDirectory`; `FakeS3` covers markers and `UploadPartCopy`.
+- `S3LiveTests` (`scripts/live-check.sh s3 …`) run the contract, uploads and server copies in parts, awkward names,
+  paging and both addressing styles against a real bucket. Tried on `rclone serve s3`, where the four tests that need
+  folder markers or `UploadPartCopy` fail as expected. On a real Cloudflare R2 bucket all 32 pass (2026-12-26); not
+  yet run against AWS, B2 or MinIO.
+- `RcloneProviderTests.Folder_CopyRenameDelete_HandleEveryKey` sometimes hangs with rclone 1.74.4 at 100% CPU (seen
+  2026-12-26 on a busy Mac, cause unknown); run the suite with `--blame-hang-timeout 30s` and repeat it.
 
 ## IFileRevisionsItem
 
